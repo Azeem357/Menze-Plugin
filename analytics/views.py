@@ -142,11 +142,7 @@ class PredictionsView(APIView):
                     round(forecast['daily_average'] * horizon, 2)
                     if has_forecast else None
                 ),
-                'note': (
-                    'Baseline from actual orders in the latest 7 completed '
-                    'days; not an ML forecast.'
-                    if has_forecast else None
-                ),
+                'note': forecast.get('note'),
             },
             'monthly': {
                 'label': 'Monthly Outlook',
@@ -154,7 +150,7 @@ class PredictionsView(APIView):
                 'value': forecast['monthly_value'],
                 'volatility': forecast['volatility'],
                 'volatility_label': (
-                    'Based on the last 30 completed days'
+                    f"Next 30 days · {str(forecast['volatility']).capitalize()} volatility"
                     if has_forecast else 'Unavailable'
                 ),
             },

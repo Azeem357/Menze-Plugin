@@ -16,7 +16,7 @@ class SalesPredictionView(APIView):
             'model': forecast['model'],
             'predictions': forecast['daily_forecast'],
             'days': list(range(1, len(forecast['daily_forecast']) + 1)),
-            'label': 'Next 30 Days Sales Baseline',
+            'label': f"Next 30 Days: {forecast['model'].get('title', 'Sales Forecast')}",
         })
 
 
