@@ -1,8 +1,13 @@
+import csv
+import os
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 
 from django.db.models import Q, Sum
+from django.db import transaction
 from django.utils import timezone
 from rest_framework import generics, status
+from rest_framework.parsers import MultiPartParser
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from analytics.models import CustomerAcquisition, SessionEvent
@@ -244,4 +249,131 @@ class CampaignPerformanceView(APIView):
         return Response({
             'days': days,
             'campaigns': results,
+        })
+
+
+class CampaignDailyStatImportView(APIView):
+    parser_classes = [MultiPartParser]
+
+    def post(self, request):
+        import_key = os.environ.get('MENZE_IMPORT_API_KEY')
+        if not import_key:
+            return Response(
+                {'error': 'MENZE_IMPORT_API_KEY is not configured'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        provided_key = request.headers.get('X-Menze-Import-Key', '')
+        if provided_key != import_key:
+            return Response(
+                {'error': 'Invalid import API key'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        csv_file = request.FILES.get('file')
+        if csv_file is None:
+            return Response(
+                {'error': 'A CSV file is required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        required_columns = {
+            'campaign_id',
+            'stat_date',
+            'spend',
+            'impressions',
+            'clicks',
+        }
+        validated_rows = []
+        errors = []
+        try:
+            decoded = csv_file.read().decode('utf-8-sig')
+        except UnicodeDecodeError:
+            return Response(
+                {'error': 'CSV must be UTF-8 encoded'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        reader = csv.DictReader(decoded.splitlines())
+        missing_columns = required_columns - set(reader.fieldnames or [])
+        if missing_columns:
+            return Response(
+                {
+                    'error': 'CSV missing required columns',
+                    'missing': sorted(missing_columns),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        for row_number, row in enumerate(reader, start=2):
+            try:
+                campaign = AdCampaign.objects.get(
+                    pk=row['campaign_id'].strip()
+                )
+                stat_date = date.fromisoformat(
+                    row['stat_date'].strip()
+                )
+                spend = Decimal(row['spend'].strip())
+                impressions = int(row['impressions'].strip())
+                clicks = int(row['clicks'].strip())
+                if (
+                    not spend.is_finite()
+                    or spend < 0
+                    or impressions < 0
+                    or clicks < 0
+                ):
+                    raise ValueError
+            except (
+                AdCampaign.DoesNotExist,
+                ValueError,
+                InvalidOperation,
+            ) as exc:
+                errors.append({
+                    'row': row_number,
+                    'error': str(exc),
+                })
+                continue
+
+            validated_rows.append({
+                'campaign': campaign,
+                'stat_date': stat_date,
+                'spend': spend,
+                'impressions': impressions,
+                'clicks': clicks,
+            })
+
+        if errors:
+            return Response(
+                {
+                    'error': 'CSV contains invalid rows',
+                    'created': 0,
+                    'updated': 0,
+                    'validated': 0,
+                    'errors': errors,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        created = 0
+        updated = 0
+        with transaction.atomic():
+            for row in validated_rows:
+                _, was_created = CampaignDailyStat.objects.update_or_create(
+                    campaign=row['campaign'],
+                    stat_date=row['stat_date'],
+                    defaults={
+                        'spend': row['spend'],
+                        'impressions': row['impressions'],
+                        'clicks': row['clicks'],
+                    },
+                )
+                if was_created:
+                    created += 1
+                else:
+                    updated += 1
+
+        return Response({
+            'success': True,
+            'created': created,
+            'updated': updated,
+            'validated': len(validated_rows),
         })

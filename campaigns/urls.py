@@ -3,6 +3,11 @@ from . import views
 
 urlpatterns = [
     path(
+        'campaigns/daily-stats/import/',
+        views.CampaignDailyStatImportView.as_view(),
+        name='campaign-daily-stat-import',
+    ),
+    path(
         'campaigns/',
         views.CampaignListCreateView.as_view(),
         name='campaign-list-create'

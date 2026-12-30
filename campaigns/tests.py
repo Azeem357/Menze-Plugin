@@ -1,4 +1,6 @@
 from datetime import date, datetime, time, timedelta, timezone
+from unittest.mock import patch
+from django.core.files.uploadedfile import SimpleUploadedFile
 
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -181,5 +183,69 @@ class CampaignPerformanceTests(TestCase):
         response = self.client.get('/api/campaigns/performance/?days=0')
 
         self.assertEqual(response.status_code, 400)
+
+
+class CampaignDailyStatImportTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.campaign = AdCampaign.objects.create(
+            platform='instagram',
+            campaign_name='Winter 2026',
+            utm_source='instagram',
+            utm_medium='paid_social',
+            utm_campaign='winter-2026',
+        )
+
+    @patch.dict(
+        'os.environ',
+        {'MENZE_IMPORT_API_KEY': 'test-import-key'},
+    )
+    def test_imports_daily_stats_with_api_key(self):
+        csv_data = (
+            'campaign_id,stat_date,spend,impressions,clicks\n'
+            f'{self.campaign.pk},2026-12-01,500,10000,200\n'
+        )
+        response = self.client.post(
+            '/api/campaigns/daily-stats/import/',
+            data={
+                'file': SimpleUploadedFile(
+                    'campaign_daily_stats.csv',
+                    csv_data.encode('utf-8'),
+                    content_type='text/csv',
+                ),
+            },
+            format='multipart',
+            HTTP_X_MENZE_IMPORT_KEY='test-import-key',
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['created'], 1)
+        stat = CampaignDailyStat.objects.get(
+            campaign=self.campaign,
+            stat_date=date(2026, 12, 1),
+        )
+        self.assertEqual(float(stat.spend), 500)
+        self.assertEqual(stat.impressions, 10000)
+        self.assertEqual(stat.clicks, 200)
+
+    @patch.dict(
+        'os.environ',
+        {'MENZE_IMPORT_API_KEY': 'test-import-key'},
+    )
+    def test_rejects_invalid_api_key(self):
+        response = self.client.post(
+            '/api/campaigns/daily-stats/import/',
+            data={
+                'file': SimpleUploadedFile(
+                    'campaign_daily_stats.csv',
+                    b'campaign_id,stat_date,spend,impressions,clicks\n',
+                    content_type='text/csv',
+                ),
+            },
+            format='multipart',
+            HTTP_X_MENZE_IMPORT_KEY='wrong-key',
+        )
+
+        self.assertEqual(response.status_code, 403)
 
 # Create your tests here.
