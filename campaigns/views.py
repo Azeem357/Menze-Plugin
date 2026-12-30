@@ -128,22 +128,56 @@ class CampaignPerformanceView(APIView):
 
         end_date = date.today()
         start_date = end_date - timedelta(days=days - 1)
+        all_time = (
+            request.query_params.get('all_time') == 'true'
+            or days >= 3650
+        )
         results = []
         for campaign in AdCampaign.objects.all().order_by('campaign_name'):
-            stats = campaign.daily_stats.filter(
+            daily_stats = campaign.daily_stats.filter(
                 stat_date__range=(start_date, end_date)
-            ).aggregate(
+            )
+            has_daily_stats = daily_stats.exists()
+            stats = daily_stats.aggregate(
                 spend=Sum('spend'),
                 impressions=Sum('impressions'),
                 clicks=Sum('clicks'),
             )
-            spend = float(stats['spend'] or 0)
+            if has_daily_stats:
+                spend = float(stats['spend'] or 0)
+                impressions = stats['impressions'] or 0
+                clicks = stats['clicks'] or 0
+                data_source = 'daily_stats'
+                data_status = 'available'
+                warning = None
+            elif all_time:
+                spend = float(campaign.spend)
+                impressions = campaign.impressions
+                clicks = campaign.clicks
+                data_source = 'legacy_aggregate'
+                data_status = 'legacy_only'
+                warning = (
+                    'No daily stats exist. This is a legacy aggregate, '
+                    'not period-specific campaign data.'
+                )
+            else:
+                spend = 0
+                impressions = 0
+                clicks = 0
+                data_source = 'unavailable'
+                data_status = 'period_data_unavailable'
+                warning = (
+                    'No daily campaign stats exist for this period.'
+                )
             attributed_events = SessionEvent.objects.filter(
                 ad_campaign=campaign,
                 event_type__in=PURCHASE_EVENT_TYPES,
                 occurred_at__date__range=(start_date, end_date),
             ).order_by('occurred_at')
             revenue, orders = _sum_unique_orders(attributed_events)
+            if not has_daily_stats and all_time:
+                revenue = float(campaign.revenue_generated)
+                orders = 0
 
             acquisitions = CustomerAcquisition.objects.filter(
                 campaign=campaign
@@ -181,11 +215,11 @@ class CampaignPerformanceView(APIView):
                 'start_date': start_date.isoformat(),
                 'end_date': end_date.isoformat(),
                 'spend': round(spend, 2),
-                'impressions': stats['impressions'] or 0,
-                'clicks': stats['clicks'] or 0,
+                'impressions': impressions,
+                'clicks': clicks,
                 'click_through_rate': (
-                    round(stats['clicks'] / stats['impressions'] * 100, 2)
-                    if stats['impressions'] else 0
+                    round(clicks / impressions * 100, 2)
+                    if impressions else 0
                 ),
                 'revenue': round(revenue, 2),
                 'orders': orders,
@@ -198,6 +232,12 @@ class CampaignPerformanceView(APIView):
                 'ltv': (
                     round(lifetime_revenue / customer_count, 2)
                     if customer_count else 0
+                ),
+                'data_source': data_source,
+                'data_status': data_status,
+                'warning': warning,
+                'ranking_eligible': (
+                    spend > 0 or revenue > 0 or orders > 0
                 ),
             })
 

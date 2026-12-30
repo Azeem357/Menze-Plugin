@@ -8,7 +8,7 @@ from django.utils import timezone as django_timezone
 from rest_framework.test import APIClient
 
 from campaigns.models import AdCampaign, CampaignDailyStat
-from .models import AnalyticsMetric, SessionEvent
+from .models import AnalyticsMetric, CustomerAcquisition, SessionEvent
 from .services import MetricCalculator
 
 
@@ -40,6 +40,75 @@ class EventCaptureViewTests(TestCase):
         self.assertEqual(event.user_id, 'customer-1')
         self.assertEqual(event.utm_source, 'newsletter')
         self.assertEqual(event.occurred_at, occurred_at)
+
+
+class CohortViewTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    def test_returns_repeat_purchase_retention_and_cumulative_ltv(self):
+        CustomerAcquisition.objects.create(
+            customer_key='user:customer-1',
+            acquired_at=datetime(
+                2026,
+                1,
+                10,
+                tzinfo=timezone.utc,
+            ),
+        )
+        SessionEvent.objects.create(
+            event_type='purchase',
+            session_id='session-1',
+            user_id='customer-1',
+            order_id='order-1',
+            revenue=100,
+            occurred_at=datetime(
+                2026,
+                1,
+                20,
+                tzinfo=timezone.utc,
+            ),
+        )
+        SessionEvent.objects.create(
+            event_type='purchase',
+            session_id='session-1',
+            user_id='customer-1',
+            order_id='order-2',
+            revenue=50,
+            occurred_at=datetime(
+                2026,
+                2,
+                20,
+                tzinfo=timezone.utc,
+            ),
+        )
+
+        response = self.client.get('/api/dashboard/cohort/?months=12')
+
+        self.assertEqual(response.status_code, 200)
+        january = [
+            row
+            for row in response.data['cohorts']
+            if row['cohort_month'] == '2026-01'
+        ]
+        month_zero = next(
+            row for row in january if row['month_offset'] == 0
+        )
+        month_one = next(
+            row for row in january if row['month_offset'] == 1
+        )
+        self.assertEqual(month_zero['acquired_customers'], 1)
+        self.assertEqual(month_zero['active_customers'], 1)
+        self.assertEqual(month_zero['retention_rate'], 100)
+        self.assertEqual(month_zero['ltv'], 100)
+        self.assertEqual(month_one['active_customers'], 1)
+        self.assertEqual(month_one['retention_rate'], 100)
+        self.assertEqual(month_one['cumulative_revenue'], 150)
+        self.assertEqual(month_one['ltv'], 150)
+
+    def test_rejects_invalid_months(self):
+        response = self.client.get('/api/dashboard/cohort/?months=0')
+        self.assertEqual(response.status_code, 400)
 
 
 class OrderWebhookViewTests(TestCase):

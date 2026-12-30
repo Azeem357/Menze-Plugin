@@ -144,6 +144,39 @@ class CampaignPerformanceTests(TestCase):
 
         self.assertEqual(response.status_code, 201)
 
+    def test_missing_daily_stats_reports_period_unavailable(self):
+        response = self.client.get(
+            '/api/campaigns/performance/?days=30'
+        )
+        self.assertEqual(response.status_code, 200)
+        result = response.data['campaigns'][0]
+        self.assertEqual(result['data_source'], 'unavailable')
+        self.assertEqual(
+            result['data_status'],
+            'period_data_unavailable',
+        )
+        self.assertFalse(result['ranking_eligible'])
+
+    def test_all_time_uses_legacy_aggregate_with_warning(self):
+        self.campaign.spend = 1200
+        self.campaign.revenue_generated = 4800
+        self.campaign.impressions = 1000
+        self.campaign.clicks = 50
+        self.campaign.save()
+
+        response = self.client.get(
+            '/api/campaigns/performance/?days=30&all_time=true'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        result = response.data['campaigns'][0]
+        self.assertEqual(result['data_source'], 'legacy_aggregate')
+        self.assertEqual(result['data_status'], 'legacy_only')
+        self.assertEqual(result['spend'], 1200)
+        self.assertEqual(result['revenue'], 4800)
+        self.assertEqual(result['roas'], 4)
+        self.assertIn('legacy aggregate', result['warning'])
+
     def test_performance_rejects_invalid_date_range(self):
         response = self.client.get('/api/campaigns/performance/?days=0')
 

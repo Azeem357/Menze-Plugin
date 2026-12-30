@@ -2,6 +2,7 @@ from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from django.db.models import Sum
+from django.core.exceptions import ValidationError
 from datetime import date, timedelta
 from decimal import Decimal
 from django.utils import timezone
@@ -13,6 +14,8 @@ from .serializers import (
 )
 from .services import MetricCalculator
 from .forecasting import build_revenue_forecast
+from .cohorts import build_cohort_report
+from campaigns.models import AdCampaign
 from .serializers import SessionEventCreateSerializer
 from django.utils.dateparse import parse_datetime
 
@@ -284,10 +287,23 @@ class OrderWebhookView(APIView):
             'utm_source',
             'utm_medium',
             'utm_campaign',
-            'campaign_id',
         ):
             if data.get(field) is not None:
                 event_data[field] = data[field]
+        campaign_id = data.get('campaign_id')
+        ad_campaign = data.get('ad_campaign')
+        if ad_campaign:
+            event_data['ad_campaign'] = ad_campaign
+        elif campaign_id:
+            try:
+                AdCampaign.objects.get(pk=campaign_id)
+                event_data['ad_campaign'] = campaign_id
+            except (
+                AdCampaign.DoesNotExist,
+                ValueError,
+                ValidationError,
+            ):
+                event_data['campaign_id'] = campaign_id
         occurred_at = data.get('occurred_at')
         if occurred_at:
             event_data['occurred_at'] = occurred_at
@@ -449,6 +465,23 @@ class DashboardOverviewView(APIView):
                 key=lambda x: (-len(x[1]['session_ids']), x[0]),
             )
         ]
+
+
+class CohortView(APIView):
+    def get(self, request):
+        try:
+            months = int(request.query_params.get('months', 12))
+        except (TypeError, ValueError):
+            return Response(
+                {'error': 'months must be an integer from 1 to 60'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if months < 1 or months > 60:
+            return Response(
+                {'error': 'months must be an integer from 1 to 60'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(build_cohort_report(months))
 
 
 class FunnelView(APIView):
@@ -622,12 +655,25 @@ class SyncOrdersView(APIView):
                     'utm_source',
                     'utm_medium',
                     'utm_campaign',
-                    'campaign_id',
                 ):
                     if order.get(field) is not None:
                         event_data[
                             'user_id' if field == 'customer_id' else field
                         ] = order[field]
+                campaign_id = order.get('campaign_id')
+                ad_campaign = order.get('ad_campaign')
+                if ad_campaign:
+                    event_data['ad_campaign'] = ad_campaign
+                elif campaign_id:
+                    try:
+                        AdCampaign.objects.get(pk=campaign_id)
+                        event_data['ad_campaign'] = campaign_id
+                    except (
+                        AdCampaign.DoesNotExist,
+                        ValueError,
+                        ValidationError,
+                    ):
+                        event_data['campaign_id'] = campaign_id
                 occurred_at = parse_datetime(order.get('created_at', ''))
                 if occurred_at is not None:
                     event_data['occurred_at'] = occurred_at
