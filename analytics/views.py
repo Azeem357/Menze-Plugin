@@ -268,7 +268,7 @@ class OrderWebhookView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
         
-        if not data.get('total_amount'):
+        if data.get('total_amount') is None:
             return Response(
                 {'error': 'total_amount is required'},
                 status=status.HTTP_400_BAD_REQUEST
@@ -284,12 +284,17 @@ class OrderWebhookView(APIView):
         }
         for field in (
             'user_id',
+            'customer_id',
             'utm_source',
             'utm_medium',
             'utm_campaign',
         ):
             if data.get(field) is not None:
-                event_data[field] = data[field]
+                event_data[
+                    'user_id' if field == 'customer_id' else field
+                ] = data[field]
+        if data.get('order_items') is not None:
+            event_data['order_items'] = data['order_items']
         campaign_id = data.get('campaign_id')
         ad_campaign = data.get('ad_campaign')
         if ad_campaign:

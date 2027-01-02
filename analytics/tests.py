@@ -154,6 +154,28 @@ class OrderWebhookViewTests(TestCase):
         self.assertEqual(event.occurred_at, occurred_at)
         self.assertEqual(event.ad_campaign, self.campaign)
 
+    def test_order_webhook_accepts_customer_id_and_order_items(self):
+        response = self.client.post(
+            '/api/events/order-complete/',
+            data={
+                'order_id': 'customer-id-order',
+                'total_amount': 125,
+                'customer_id': 'customer-2',
+                'order_items': [{
+                    'product_id': '42',
+                    'product_name': 'Demo product',
+                    'quantity': 2,
+                    'price': '62.50',
+                }],
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        event = SessionEvent.objects.get(order_id='customer-id-order')
+        self.assertEqual(event.user_id, 'customer-2')
+        self.assertEqual(event.order_items[0]['product_id'], '42')
+
 
 class PredictionsViewTests(TestCase):
     def setUp(self):
