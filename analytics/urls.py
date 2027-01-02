@@ -67,5 +67,10 @@ urlpatterns = [
         views.CalculateAllMetricsView.as_view(),
         name='calculate-all-metrics'
     ),
+    path(
+        'dashboard/cohort/',
+        views.CohortView.as_view(),
+        name='cohort',
+    ),
     path('sync/orders/', views.SyncOrdersView.as_view(), name='sync-orders'),
 ]
