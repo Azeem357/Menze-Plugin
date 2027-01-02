@@ -13,7 +13,12 @@
 
   function getAttribution() {
     const params = new URLSearchParams(window.location.search);
-    const fields = ['utm_source', 'utm_medium', 'utm_campaign'];
+    const fields = [
+      'utm_source',
+      'utm_medium',
+      'utm_campaign',
+      'campaign_id',
+    ];
 
     fields.forEach((field) => {
       const value = params.get(field);
@@ -60,6 +65,8 @@
 
   // Expose global tracker for manual events
   window.MenzeTracker = {
+    getSessionId: getSessionId,
+    getAttribution: getAttribution,
     trackAddToCart: function (productId) {
       sendEvent('add_to_cart', { product_id: productId });
     },
